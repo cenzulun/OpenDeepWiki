@@ -1,0 +1,5 @@
+data
+secrets
+patch
+!patch/front/run.sh
+*.tar

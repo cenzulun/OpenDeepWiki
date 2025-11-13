@@ -1,0 +1,205 @@
+services:
+  redis:
+    image: reg.real-ai.cn/gx/redis:x86-7.4.2
+    container_name: redis
+    restart: always
+    ports:
+      - "40079:6379"
+    volumes:
+      - ./data/redis:/data  # Redis 数据持久化
+      - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf  # 自定义 Redis 配置文件
+    command: redis-server /usr/local/etc/redis/redis.conf  # 使用自定义配置启动
+    environment:
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
+    secrets:
+      - redis_password
+    networks:
+      - bl_network
+
+  mysql:
+    image: reg.real-ai.cn/gx/mysql:x86-8.4.4
+    container_name: mysql
+    restart: always
+    ports:
+      - "40036:3306"
+    volumes:
+      - ./data/mysql:/var/lib/mysql  # MySQL 数据持久化
+      - ./config/mysql/my.cnf:/etc/mysql/my.cnf  # 自定义 MySQL 配置文件
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      MYSQL_DATABASE: mydb
+      MYSQL_USER: myuser
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+    secrets:
+      - mysql_root_password
+      - mysql_password
+    networks:
+      - bl_network
+  minio:
+    image: reg.real-ai.cn/gx/minio:x86-RELEASE.2025-04-22T22-12-26Z
+    container_name: minio
+    restart: always
+    ports:
+      - "40090:9000"
+      - "40091:9001"
+    volumes:
+      - ./data/minio:/mnt/data
+      - ./config/minio/minio_config:/etc/config.env 
+    environment:
+      MINIO_CONFIG_ENV_FILE: /etc/config.env
+    networks:
+      - bl_network
+    command: 
+      - server
+      - --console-address
+      - ":9001"
+  back:
+    image: reg.real-ai.cn/gx/bl-service:x86-649a5047
+    container_name: back
+    restart: always
+    ports:
+      - "40032:8000"
+    volumes:
+      - ./config/back/.env:/workspace/.env
+      - ./patch/back/app:/workspace/app
+      - ./patch/back/scripts:/workspace/scripts
+      - ./patch/back/test:/workspace/test
+      - ./patch/back/run.sh:/workspace/run.sh
+      - ./patch/back/run_celery.sh:/workspace/run_celery.sh
+    environment:
+      - REDIS_URL=redis://:$(redis_password)@redis:6379/0
+      - DATABASE_URL=mysql+aiomysql://root:$(mysql_root_password)@mysql:3306/gx_bl
+      - LLM_SERVICE_DOMAIN=http://algo:8000
+      - MINIO_SERVER_HOST=minio:9000
+      - MINIO_SERVER_BUCKET=bl-bucket
+      - MINIO_SERVER_ACCESS_KEY=admin
+      - MINIO_SERVER_SECRET_KEY=admin123456
+      - MINIO_SERVER_SECURE=false
+    depends_on:
+      - redis
+      - mysql
+    secrets:
+      - mysql_root_password
+      - redis_password
+    networks:
+      - bl_network
+    healthcheck:
+      test: curl --fail -XGET  http://127.0.0.1:8000/health
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+  celery_b:
+    image: reg.real-ai.cn/gx/bl-service:x86-649a5047
+    container_name: celery-base
+    restart: always
+    ports:
+      - "40034:5555"
+    volumes:
+      - ./config/back/.env:/workspace/.env
+      - ./config/back/celeryconfig.py:/workspace/celeryconfig.py
+      - ./patch/back/app:/workspace/app
+      - ./patch/back/run_celery_base.sh:/workspace/run.sh
+    environment:
+      - REDIS_URL=redis://:$(redis_password)@redis:6379/0
+      - DATABASE_URL=mysql+aiomysql://root:$(mysql_root_password)@mysql:3306/gx_bl
+      - LLM_SERVICE_DOMAIN=http://algo:8000
+      - MINIO_SERVER_HOST=minio:9000
+      - MINIO_SERVER_BUCKET=bl-bucket
+      - MINIO_SERVER_ACCESS_KEY=admin
+      - MINIO_SERVER_SECRET_KEY=admin123456
+      - MINIO_SERVER_SECURE=false
+    depends_on:
+      - redis
+      - mysql
+    secrets:
+      - mysql_root_password
+      - redis_password
+    networks:
+      - bl_network
+  celery_f:
+    image: reg.real-ai.cn/gx/bl-service:x86-649a5047
+    container_name: celery-fast
+    restart: always
+    ports:
+      - "40035:5555"
+    volumes:
+      - ./config/back/.env:/workspace/.env
+      - ./config/back/celeryconfig.py:/workspace/celeryconfig.py
+      - ./patch/back/app:/workspace/app
+      - ./patch/back/run_celery_fast.sh:/workspace/run.sh
+    environment:
+      - REDIS_URL=redis://:$(redis_password)@redis:6379/0
+      - DATABASE_URL=mysql+aiomysql://root:$(mysql_root_password)@mysql:3306/gx_bl
+      - LLM_SERVICE_DOMAIN=http://algo:8000
+      - MINIO_SERVER_HOST=minio:9000
+      - MINIO_SERVER_BUCKET=bl-bucket
+      - MINIO_SERVER_ACCESS_KEY=admin
+      - MINIO_SERVER_SECRET_KEY=admin123456
+      - MINIO_SERVER_SECURE=false
+    depends_on:
+      - redis
+      - mysql
+    secrets:
+      - mysql_root_password
+      - redis_password
+    networks:
+      - bl_network
+  front:
+    image: reg.real-ai.cn/public/nginx:1.24.0
+    container_name: front
+    restart: always
+    ports:
+      - "40030:80"
+    volumes:
+      - ./patch/front/opt:/opt
+      - ./patch/front/nginx.conf:/nginx.conf
+      - ./patch/front/run.sh:/run.sh
+    environment:
+      - PROXY_PASS=http://back:8000
+    command: 
+      - bash
+      - /run.sh
+    networks:
+      - bl_network
+  algo:
+    image: reg.real-ai.cn/gx/bl-algo:x86-385a44e7
+    container_name: algo
+    restart: always
+    ports:
+      - "40031:8000"
+    environment:
+      - REDIS_URL=redis://:$(redis_password)@redis:6379/0
+      - DATABASE_URL=mysql+asyncmy://root:$(mysql_root_password)@mysql:3306/gx_bl
+    volumes:
+      - ./patch/algo/src:/project/src
+      - ./patch/algo/data:/project/data
+      - ./patch/algo/run.sh:/project/run.sh
+      - ./config/algo/.env:/project/src/.env
+      - ./config/algo/.env:/project/.env
+    secrets:
+      - mysql_root_password
+      - redis_password
+    networks:
+      - bl_network
+
+secrets:
+  redis_password:
+    external: false
+    file: ./secrets/redis_password.txt
+  mysql_root_password:
+    external: false
+    file: ./secrets/mysql_root_password.txt
+  mysql_password:
+    external: false
+    file: ./secrets/mysql_password.txt
+
+networks:
+  bl_network:
+    name: bl_network
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: "192.168.150.0/24"
+          gateway: "192.168.150.1"

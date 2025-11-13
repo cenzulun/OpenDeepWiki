@@ -1,0 +1,1 @@
+CREATE DATABASE gx_bl charset=utf8;

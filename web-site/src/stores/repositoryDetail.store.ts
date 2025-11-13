@@ -80,8 +80,24 @@ const initialState = {
 export const useRepositoryDetailStore = create<RepositoryDetailState>((set, get) => ({
   ...initialState,
 
-  setRepository: (owner: string, name: string) => {
+  setRepository: async (owner: string, name: string) => {
     set({ owner, name })
+
+    // 获取仓库详细信息
+    try {
+      const response = await warehouseService.getWarehouseList(1, 10, `${owner}/${name}`)
+      if (response.items && response.items.length > 0) {
+        const repo = response.items.find(item =>
+          item.organizationName === owner && item.name === name
+        )
+        if (repo) {
+          set({ repository: repo })
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch repository info:', error)
+      set({ error: 'Failed to fetch repository information' })
+    }
   },
 
   fetchBranches: async () => {

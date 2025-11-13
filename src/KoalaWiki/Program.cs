@@ -161,6 +161,9 @@ builder.Services.AddHostedService<Mem0Rag>();
 
 builder.Services.AddDbContext(builder.Configuration);
 
+// 注册仓库任务管理服务
+builder.Services.AddScoped<WarehouseTaskService>();
+
 builder.Services.AddMapster();
 
 builder.Services.AddHttpClient("KoalaWiki", client =>

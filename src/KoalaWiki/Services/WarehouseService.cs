@@ -6,6 +6,7 @@ using System.Web;
 using FastService;
 using KoalaWiki.Core;
 using KoalaWiki.Domains.DocumentFile;
+using KoalaWiki.Domains.Warehouse;
 using KoalaWiki.Dto;
 using KoalaWiki.Functions;
 using KoalaWiki.Tools;
@@ -23,7 +24,8 @@ public class WarehouseService(
     IMapper mapper,
     IUserContext userContext,
     IHttpContextAccessor httpContextAccessor,
-    IMemoryCache memoryCache)
+    IMemoryCache memoryCache,
+    WarehouseTaskService warehouseTaskService)
     : FastApi
 {
     /// <summary>
@@ -448,26 +450,25 @@ public class WarehouseService(
             }
         }
 
-        var value = await koala.Warehouses.FirstOrDefaultAsync(x =>
+        // 检查是否已存在相同名称的仓库，只阻止已完成状态的仓库
+        var existingWarehouse = await koala.Warehouses.FirstOrDefaultAsync(x =>
             x.OrganizationName == decodedOrganization && x.Name == decodedRepositoryName);
-        // 判断这个仓库是否已经添加
-        if (value?.Status is WarehouseStatus.Completed)
+
+        // 如果仓库已完成，不允许重复创建
+        if (existingWarehouse?.Status == WarehouseStatus.Completed)
         {
             throw new Exception("该名称渠道已存在且处于完成状态，不可重复创建");
         }
-        else if (value?.Status is WarehouseStatus.Pending)
-        {
-            throw new Exception("该名称渠道已存在且处于待处理状态，请等待处理完成");
-        }
-        else if (value?.Status is WarehouseStatus.Processing)
-        {
-            throw new Exception("该名称渠道已存在且正在处理中，请稍后再试");
-        }
 
-        // 删除旧的仓库
-        var oldWarehouse = await koala.Warehouses
-            .Where(x => x.OrganizationName == decodedOrganization && x.Name == decodedRepositoryName)
-            .ExecuteDeleteAsync();
+        // 如果仓库正在处理中或待处理，允许用户选择是否覆盖
+        // 这里我们自动覆盖非完成状态的仓库
+        if (existingWarehouse != null)
+        {
+            // 删除旧的仓库（非完成状态）
+            await koala.Warehouses
+                .Where(x => x.OrganizationName == decodedOrganization && x.Name == decodedRepositoryName)
+                .ExecuteDeleteAsync();
+        }
 
         var entity = new Warehouse
         {
@@ -483,7 +484,8 @@ public class WarehouseService(
             Id = Guid.NewGuid().ToString(),
             UserId = userContext.CurrentUserId,
             Stars = 0,
-            Forks = 0
+            Forks = 0,
+            Status = WarehouseStatus.Processing
         };
 
         await koala.Warehouses.AddAsync(entity);
@@ -537,17 +539,20 @@ public class WarehouseService(
                 x.Status == WarehouseStatus.Completed);
 
             // 判断这个仓库是否已经添加
-            if (value?.Status is WarehouseStatus.Completed)
+            // 如果仓库已完成，不允许重复创建
+            if (value?.Status == WarehouseStatus.Completed)
             {
                 throw new Exception("该名称渠道已存在且处于完成状态，不可重复创建");
             }
-            else if (value?.Status is WarehouseStatus.Pending)
+
+            // 如果仓库正在处理中或待处理，允许用户选择是否覆盖
+            // 这里我们自动覆盖非完成状态的仓库
+            if (value != null)
             {
-                throw new Exception("该名称渠道已存在且处于待处理状态，请等待处理完成");
-            }
-            else if (value?.Status is WarehouseStatus.Processing)
-            {
-                throw new Exception("该名称渠道已存在且正在处理中，请稍后再试");
+                // 删除旧的仓库（非完成状态）
+                await koala.Warehouses
+                    .Where(x => x.OrganizationName == decodedOrganization && x.Name == decodedRepositoryName)
+                    .ExecuteDeleteAsync();
             }
             else if (!string.IsNullOrEmpty(input.Branch))
             {
@@ -632,17 +637,20 @@ public class WarehouseService(
                 x.Status == WarehouseStatus.Completed);
 
             // 判断这个仓库是否已经添加
-            if (value?.Status is WarehouseStatus.Completed)
+            // 如果仓库已完成，不允许重复创建
+            if (value?.Status == WarehouseStatus.Completed)
             {
                 throw new Exception("该名称渠道已存在且处于完成状态，不可重复创建");
             }
-            else if (value?.Status is WarehouseStatus.Pending)
+
+            // 如果仓库正在处理中或待处理，允许用户选择是否覆盖
+            // 这里我们自动覆盖非完成状态的仓库
+            if (value != null)
             {
-                throw new Exception("该名称渠道已存在且处于待处理状态，请等待处理完成");
-            }
-            else if (value?.Status is WarehouseStatus.Processing)
-            {
-                throw new Exception("该名称渠道已存在且正在处理中，请稍后再试");
+                // 删除旧的仓库（非完成状态）
+                await koala.Warehouses
+                    .Where(x => x.OrganizationName == decodedOrganization && x.Name == decodedRepositoryName)
+                    .ExecuteDeleteAsync();
             }
             else if (!string.IsNullOrEmpty(input.Branch))
             {
@@ -846,7 +854,7 @@ public class WarehouseService(
         // 2. 构建基础查询
         var query = koala.Warehouses
             .AsNoTracking()
-            .Where(x => x.Status == WarehouseStatus.Completed || x.Status == WarehouseStatus.Processing);
+            .Where(x => x.Status == WarehouseStatus.Completed || x.Status == WarehouseStatus.Processing || x.Status == WarehouseStatus.Pending);
 
         // 3. 应用权限过滤
         if (accessibleWarehouseIds != null) // null 表示管理员，无需过滤
@@ -1341,4 +1349,38 @@ public class WarehouseService(
             return ResultDto<object>.Error($"获取分支列表失败: {ex.Message}");
         }
     }
+
+    #region 任务执行管理
+
+    [EndpointSummary("开始处理仓库任务")]
+    public async Task<ResultDto<object>> StartWarehouseTaskAsync(string warehouseId)
+    {
+        return await warehouseTaskService.StartTaskAsync(warehouseId);
+    }
+
+    [EndpointSummary("暂停仓库任务")]
+    public async Task<ResultDto<object>> PauseWarehouseTaskAsync(string warehouseId)
+    {
+        return await warehouseTaskService.PauseTaskAsync(warehouseId);
+    }
+
+    [EndpointSummary("继续仓库任务")]
+    public async Task<ResultDto<object>> ResumeWarehouseTaskAsync(string warehouseId)
+    {
+        return await warehouseTaskService.ResumeTaskAsync(warehouseId);
+    }
+
+    [EndpointSummary("获取仓库任务状态")]
+    public async Task<ResultDto<object>> GetWarehouseTaskStatusAsync(string warehouseId)
+    {
+        return await warehouseTaskService.GetTaskStatusAsync(warehouseId);
+    }
+
+    [EndpointSummary("获取所有仓库任务状态")]
+    public async Task<ResultDto<object>> GetAllWarehouseTaskStatusAsync()
+    {
+        return await warehouseTaskService.GetAllTaskStatusAsync();
+    }
+
+    #endregion
 }

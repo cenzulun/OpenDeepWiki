@@ -315,15 +315,15 @@ public class RepositoryService(
             x.Branch == createDto.Branch);
 
         // 判断这个仓库是否已经添加
-        if (existingRepo?.Status is WarehouseStatus.Completed)
+        if (existingRepo?.Status == WarehouseStatus.Completed)
         {
             throw new Exception("该仓库已存在且处于完成状态，不可重复创建");
         }
-        else if (existingRepo?.Status is WarehouseStatus.Pending)
+        else if (existingRepo?.Status == WarehouseStatus.Pending)
         {
             throw new Exception("该仓库已存在且处于待处理状态，请等待处理完成");
         }
-        else if (existingRepo?.Status is WarehouseStatus.Processing)
+        else if (existingRepo?.Status == WarehouseStatus.Processing)
         {
             throw new Exception("该仓库已存在且正在处理中，请稍后再试");
         }

@@ -49,8 +49,8 @@ const RepositoryDetailPage = () => {
     setLoading(true)
 
     try {
-      // 设置仓库信息
-      setRepository(owner, name)
+      // 设置仓库信息（异步获取仓库详情）
+      await setRepository(owner, name)
 
       // 获取文档目录（这会同时获取分支列表）
       await fetchDocumentCatalog()
